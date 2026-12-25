@@ -35,7 +35,6 @@ public class Game1 : Game
         {
             IsFullScreen = true,
             SupportedOrientations = DisplayOrientation.Portrait,
-            GraphicsProfile = GraphicsProfile.HiDef,
             PreferMultiSampling = true,
         };
     }
@@ -175,9 +174,9 @@ public class Game1 : Game
         DrawSky();
 
         float aspect = d.Viewport.AspectRatio;
-        var eye = new Vector3(x * 0.5f, 4.0f + y * 0.5f, 5.6f);
-        // dar ve uzun telefonlarda da üç şerit sığsın
-        float fov = 2 * MathF.Atan(MathF.Tan(MathHelper.ToRadians(38) / 2 * 1.0f) * MathF.Max(1.7f, 1 / aspect));
+        var eye = new Vector3(x * 0.5f, 5.0f + y * 0.5f, 7.5f);
+        // yatayda sabit görüş: dar ve uzun telefonlarda da üç şerit sığar
+        float fov = 2 * MathF.Atan(0.36f / aspect);
         world3d.View = Matrix.CreateLookAt(eye, eye + new Vector3(0, -0.268f, -1), Vector3.Up);
         world3d.Projection = Matrix.CreatePerspectiveFieldOfView(fov, aspect, 0.3f, 250f);
         d.DepthStencilState = DepthStencilState.Default;
