@@ -1,79 +1,82 @@
 class_name Props
-## Engeller, kristaller, güçler, UFO.
+## Engeller, trenler, toplanabilirler.
 
-static func rock(seed_value: int) -> Node3D:
+const TRAIN_H := 1.6
+const RAMP := 4.0
+
+static func sprite(path: String, width: float, lift := 0.0) -> Sprite3D:
+	var s := Sprite3D.new()
+	var tex: Texture2D = load("res://assets/" + path + ".png")
+	s.texture = tex
+	s.pixel_size = width / tex.get_width()
+	s.alpha_cut = SpriteBase3D.ALPHA_CUT_OPAQUE_PREPASS
+	s.shaded = false
+	s.position.y = tex.get_height() * s.pixel_size * 0.5 + lift
+	return s
+
+static func _wrap(child: Node3D) -> Node3D:
 	var n := Node3D.new()
-	var spin := Node3D.new()
-	spin.name = "Spin"
-	spin.position.y = 0.9
-	n.add_child(spin)
-	Shapes.add(spin, Shapes.asteroid(0.92, seed_value), Shapes.rock_material())
+	n.add_child(child)
 	return n
+
+static func rock() -> Node3D:
+	return _wrap(sprite("obj/asteroid", 2.0))
 
 static func low_fence() -> Node3D:
-	var n := Node3D.new()
-	var metal := Shapes.mat(Color("2b2f55"), 0.7, 0.35)
-	var laser := Shapes.mat(Color("ff2e6e"), 0.0, 0.3, 2.0)
-	for side in [-1.0, 1.0]:
-		Shapes.add(n, Shapes.cylinder(0.1, 0.16, 0.9), metal, Vector3(side * 0.95, 0.45, 0))
-		Shapes.add(n, Shapes.sphere(0.13), laser, Vector3(side * 0.95, 0.92, 0))
-	for y in [0.4, 0.72]:
-		Shapes.add(n, Shapes.box(1.9, 0.11, 0.11), laser, Vector3(0, y, 0))
-	return n
+	return _wrap(sprite("obj/fence", 2.15))
 
 static func high_beam() -> Node3D:
-	var n := Node3D.new()
-	var metal := Shapes.mat(Color("2b2f55"), 0.7, 0.35)
-	var yellow := Shapes.mat(Color("ffc531"), 0.2, 0.4, 0.6)
-	for side in [-1.0, 1.0]:
-		Shapes.add(n, Shapes.box(0.16, 2.6, 0.16), metal, Vector3(side * 1.02, 1.3, 0))
-	Shapes.add(n, Shapes.box(2.2, 1.0, 0.3), metal, Vector3(0, 1.85, 0))
-	for i in 4:
-		Shapes.add(n, Shapes.box(0.24, 0.9, 0.04), yellow, Vector3(-0.75 + i * 0.5, 1.85, 0.17), Vector3(0, 0, -30))
-	Shapes.add(n, Shapes.box(2.2, 0.08, 0.34), Shapes.mat(Color("ff2e6e"), 0.0, 0.3, 2.0), Vector3(0, 1.32, 0))
-	return n
+	return _wrap(sprite("obj/beam", 2.5, 0.15))
 
 static func crystal() -> Node3D:
+	var s := sprite("icons/crystal", 0.62)
+	s.position.y = 0.0
+	return _wrap(s)
+
+static func power(id: String) -> Node3D:
 	var n := Node3D.new()
-	var m := Shapes.mat(Color("35e4ff"), 0.3, 0.15, 0.9)
-	Shapes.add(n, Shapes.cylinder(0.0, 0.24, 0.32, 6), m, Vector3(0, 0.16, 0))
-	Shapes.add(n, Shapes.cylinder(0.24, 0.0, 0.32, 6), m, Vector3(0, -0.16, 0))
+	var s := sprite("icons/capsule" if id == "capsule" else "icons/p_" + id, 1.35)
+	s.position.y = 0.0
+	s.name = "Spin"
+	n.add_child(s)
+	Shapes.add(n, Shapes.torus(0.72, 0.78), Shapes.mat(Color("7ff6ff"), 0.0, 0.3, 1.5), Vector3.ZERO, Vector3(75, 0, 0))
 	return n
 
-static func power(kind: String) -> Node3D:
+## Üstünde koşulabilen uzay treni. Merkez z=0; rampa +z ucunda.
+static func train(length: float, ramp: bool, tint: int) -> Node3D:
 	var n := Node3D.new()
-	var colors := {"magnet": "ff3b4e", "shield": "46ff8a", "double": "ffd23f"}
-	var texts := {"magnet": "M", "shield": "K", "double": "x2"}
-	Shapes.add(n, Shapes.sphere(0.5), Shapes.mat(Color(Color(colors[kind]), 0.35), 0.2, 0.1, 0.6))
-	Shapes.add(n, Shapes.torus(0.58, 0.66), Shapes.mat(Color(colors[kind]), 0.3, 0.3, 1.5), Vector3.ZERO, Vector3(75, 0, 0))
-	var label := Label3D.new()
-	label.text = texts[kind]
-	label.font_size = 96
-	label.outline_size = 24
-	label.pixel_size = 0.006
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.no_depth_test = true
-	n.add_child(label)
-	return n
-
-static func ufo() -> Node3D:
-	var n := Node3D.new()
-	var metal := Shapes.mat(Color("8d96b8"), 0.9, 0.25)
-	var glow := Shapes.mat(Color("6dff7a"), 0.0, 0.3, 1.8)
-	Shapes.add(n, Shapes.sphere(1.0, 32), metal, Vector3.ZERO, Vector3.ZERO, Vector3(1.0, 0.27, 1.0))
-	Shapes.add(n, Shapes.torus(0.88, 1.04), Shapes.mat(Color("47306e"), 0.6, 0.3))
-	for i in 10:
-		var a := i * TAU / 10.0
-		Shapes.add(n, Shapes.sphere(0.09), glow, Vector3(sin(a) * 1.02, 0, cos(a) * 1.02))
-	# uzaylı pilot
-	var skin := Shapes.mat(Color("7ddc6f"))
-	var black := Shapes.mat(Color("0b0b12"), 0.0, 0.1)
-	Shapes.add(n, Shapes.capsule(0.16, 0.45), Shapes.mat(Color("5a2a8a")), Vector3(0, 0.34, 0))
-	Shapes.add(n, Shapes.sphere(0.27), skin, Vector3(0, 0.68, 0), Vector3.ZERO, Vector3(1.1, 1.0, 1.0))
+	var shell := Shapes.mat(Color(["e4e7f2", "cfd8f5", "eadcf5"][tint]), 0.2, 0.45)
+	var trim := Shapes.mat(Color(["ff9a2e", "35c8ff", "c35cff"][tint]), 0.1, 0.4, 0.35)
+	var dark := Shapes.mat(Color("454a66"), 0.4, 0.45)
+	var window := Shapes.mat(Color("5ff0ff"), 0.0, 0.2, 1.1)
+	var lamp := Shapes.mat(Color("ffd35a"), 0.0, 0.3, 1.8)
+	Shapes.add(n, Shapes.box(1.9, 1.25, length), shell, Vector3(0, 0.85, 0))
+	Shapes.add(n, Shapes.box(1.72, 0.14, length - 0.3), dark, Vector3(0, TRAIN_H - 0.07, 0))
 	for side in [-1.0, 1.0]:
-		Shapes.add(n, Shapes.sphere(0.09), black, Vector3(side * 0.12, 0.7, -0.23), Vector3(0, 0, side * 30.0), Vector3(1.0, 0.65, 0.5))
-		Shapes.add(n, Shapes.sphere(0.09), black, Vector3(side * 0.12, 0.7, 0.23), Vector3(0, 0, side * 30.0), Vector3(1.0, 0.65, 0.5))
-		Shapes.add(n, Shapes.cylinder(0.012, 0.018, 0.2), skin, Vector3(side * 0.12, 0.96, 0), Vector3(0, 0, -side * 22.0))
-		Shapes.add(n, Shapes.sphere(0.045), glow, Vector3(side * 0.16, 1.06, 0))
-	Shapes.add(n, Shapes.sphere(0.62, 32), Shapes.mat(Color(0.6, 1.0, 0.85, 0.18), 0.3, 0.03), Vector3(0, 0.55, 0), Vector3.ZERO, Vector3(1, 1.05, 1))
+		Shapes.add(n, Shapes.box(0.04, 0.13, length - 0.2), trim, Vector3(side * 0.96, 0.62, 0))
+		Shapes.add(n, Shapes.box(0.1, 0.1, length - 0.2), trim, Vector3(side * 0.9, TRAIN_H, 0))
+		for i in int(length / 2.0):
+			var z := -length * 0.5 + 1.2 + i * 2.0
+			Shapes.add(n, Shapes.box(0.05, 0.36, 1.1), window, Vector3(side * 0.96, 1.08, z))
+			Shapes.add(n, Shapes.cylinder(0.22, 0.22, 0.14, 14), dark, Vector3(side * 0.86, 0.2, z), Vector3(0, 0, 90))
+	for i in int(length / 2.5):
+		Shapes.add(n, Shapes.box(1.2, 0.04, 1.2), shell, Vector3(0, TRAIN_H + 0.01, -length * 0.5 + 1.4 + i * 2.5))
+	var front := length * 0.5
+	Shapes.add(n, Shapes.box(1.55, 1.0, 0.1), dark, Vector3(0, 0.85, front + 0.03))
+	if ramp:
+		var slope := sqrt(RAMP * RAMP + TRAIN_H * TRAIN_H)
+		var holder := Node3D.new()
+		holder.position = Vector3(0, TRAIN_H * 0.5, front + RAMP * 0.5)
+		holder.rotation.x = atan2(TRAIN_H, RAMP)
+		n.add_child(holder)
+		Shapes.add(holder, Shapes.box(1.7, 0.1, slope), shell, Vector3(0, -0.05, 0))
+		for side in [-1.0, 1.0]:
+			Shapes.add(holder, Shapes.box(0.1, 0.12, slope), lamp, Vector3(side * 0.85, 0.01, 0))
+		for i in 6:
+			Shapes.add(holder, Shapes.box(0.5, 0.03, 0.22), trim, Vector3(0, 0.02, -slope * 0.5 + 0.5 + i * 0.75))
+	else:
+		Shapes.add(n, Shapes.box(1.2, 0.34, 0.05), window, Vector3(0, 1.13, front + 0.09))
+		for side in [-1.0, 1.0]:
+			Shapes.add(n, Shapes.sphere(0.13), lamp, Vector3(side * 0.6, 0.55, front + 0.09))
+		Shapes.add(n, Shapes.box(1.9, 0.16, 0.06), trim, Vector3(0, 0.3, front + 0.06))
 	return n

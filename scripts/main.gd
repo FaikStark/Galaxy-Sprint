@@ -1,160 +1,94 @@
 extends Node3D
 
 const LANES := [-2.2, 0.0, 2.2]
-const SPAWN_Z := -62.0
+const SPAWN_Z := -60.0
 const REVIVE_COST := 30
-const SKY := """
-shader_type sky;
-float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
-float noise(vec3 p) {
-	vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-		mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
-}
-void sky() {
-	vec3 d = EYEDIR;
-	float n = noise(d * 2.5) * 0.65 + noise(d * 6.0) * 0.35;
-	vec3 col = mix(vec3(0.04, 0.02, 0.12), vec3(0.14, 0.05, 0.32), clamp(1.0 - abs(d.y) * 1.6, 0.0, 1.0));
-	col += vec3(0.55, 0.12, 0.55) * smoothstep(0.55, 0.9, n) * 0.6;
-	col += vec3(0.05, 0.35, 0.65) * smoothstep(0.6, 0.95, noise(d * 3.3 + 7.0)) * 0.45;
-	col += vec3(step(0.996, hash(floor(d * 190.0))));
-	COLOR = col;
-}
-"""
+const SEGMENTS := 10
 
-var mode := "splash" # splash, menu, play, pause, over, shop
+var mode := "splash" # splash, menu, shop, powers, missions, play, pause, over
 var camera := Camera3D.new()
-var world := Node3D.new()
 var hero: Hero
+var shadow: MeshInstance3D
+var board: Node3D
+var drone: Node3D
+var wings: Node3D
 var ufo: Node3D
-var platform: Node3D
-var shield_bubble: MeshInstance3D
+var platform := Node3D.new()
 var ui: GameUI
 var items: Array[Node3D] = []
 var scenery: Array[Node3D] = []
 
 var t := 0.0
 var lane := 1
+var prev_lane := 1
 var y := 0.0
 var vy := 0.0
+var ground := 0.0
 var slide := 0.0
-var speed := 14.0
+var speed := 15.0
 var distance := 0.0
+var bonus := 0.0
 var run_crystals := 0
 var next_row := 0.0
+var busy := [0.0, 0.0, 0.0] # trenlerin kapladığı şeritler
 var chase := 0.0 # UFO'nun yakın olduğu süre
 var safe := 0.0
 var revived := false
-var powers := {"magnet": 0.0, "shield": 0.0, "double": 0.0}
-var bonus := 0.0
+var powers := {}
 var shake := 0.0
+var cam_y := 0.0
 var touch_start := Vector2.ZERO
 var swiped := true
 
 func _ready() -> void:
-	_build_environment()
-	add_child(world)
-	_build_scenery()
+	Scenery.environment(self)
+	for i in SEGMENTS:
+		var seg := Scenery.segment(i)
+		seg.position.z = 4.0 - i * 10.0
+		add_child(seg)
+		scenery.append(seg)
 	add_child(camera)
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
-	ufo = Props.ufo()
+	ufo = Node3D.new()
+	ufo.add_child(Props.sprite("obj/ufo", 2.3))
 	add_child(ufo)
-	platform = Node3D.new()
-	Shapes.add(platform, Shapes.cylinder(1.25, 1.45, 0.3, 40), Shapes.mat(Color("2b2f55"), 0.8, 0.3), Vector3(0, -0.15, 0))
-	Shapes.add(platform, Shapes.torus(1.2, 1.3), Shapes.mat(Color("3fe8ff"), 0.0, 0.3, 1.8))
+	Shapes.add(platform, Shapes.cylinder(1.2, 1.4, 0.3, 40), Shapes.mat(Color("d5d7f0"), 0.5, 0.3), Vector3(0, -0.14, 0))
+	Shapes.add(platform, Shapes.torus(1.15, 1.25), Shapes.mat(Color("3fe8ff"), 0.0, 0.3, 1.8), Vector3(0, 0.02, 0))
 	add_child(platform)
+	shadow = Shapes.add(self, Shapes.cylinder(0.55, 0.55, 0.02), Shapes.mat(Color(0.03, 0.02, 0.1, 0.45)))
+	board = _wrap(Props.sprite("icons/p_board", 1.9), Vector3(0, -0.6, 0.02))
+	drone = _wrap(Props.sprite("icons/p_drone", 0.9), Vector3.ZERO)
+	wings = _wrap(Props.sprite("icons/p_wings", 2.8), Vector3(0, 0.0, -0.05))
 	ui = GameUI.new()
 	ui.game = self
 	add_child(ui)
+	_reset_powers()
 	rebuild_hero()
 	set_mode("splash")
 
-func _build_environment() -> void:
-	var shader := Shader.new()
-	shader.code = SKY
-	var sky_mat := ShaderMaterial.new()
-	sky_mat.shader = shader
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("8d7ac8")
-	env.ambient_light_energy = 0.7
-	env.fog_enabled = true
-	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color("2a1158")
-	env.fog_depth_begin = 45.0
-	env.fog_depth_end = 95.0
-	env.fog_sky_affect = 0.0
-	var we := WorldEnvironment.new()
-	we.environment = env
-	add_child(we)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-42, -32, 0)
-	sun.light_energy = 1.1
-	sun.light_color = Color("fff0dc")
-	add_child(sun)
-	var back := DirectionalLight3D.new()
-	back.rotation_degrees = Vector3(-20, 140, 0)
-	back.light_energy = 0.5
-	back.light_color = Color("ff6ad5")
-	add_child(back)
-
-func _build_scenery() -> void:
-	var floor_mat := Shapes.mat(Color("241c4e"), 0.5, 0.45)
-	var panel := Shapes.mat(Color("322866"), 0.5, 0.4)
-	var line := Shapes.mat(Color("3fe8ff"), 0.0, 0.3, 1.5)
-	var edge := Shapes.mat(Color("ff4fc0"), 0.0, 0.3, 1.5)
-	Shapes.add(self, Shapes.box(7.2, 0.4, 130), floor_mat, Vector3(0, -0.21, -52))
-	for x in [-3.65, 3.65]:
-		Shapes.add(self, Shapes.box(0.18, 0.18, 130), edge, Vector3(x, 0.05, -52))
-	# akan yol çizgileri ve kenar kuleleri
-	for i in 14:
-		var seg := Node3D.new()
-		seg.position.z = 10.0 - i * 7.0
-		for x in [-1.1, 1.1]:
-			Shapes.add(seg, Shapes.box(0.07, 0.02, 3.0), line, Vector3(x, 0.0, 0))
-		Shapes.add(seg, Shapes.box(6.8, 0.015, 0.6), panel, Vector3(0, -0.005, 3.5))
-		for side in [-1.0, 1.0]:
-			var h := 1.5 + float((i * 7 + int(side + 1.0)) % 5)
-			Shapes.add(seg, Shapes.box(0.7, h, 0.7), floor_mat, Vector3(side * 5.6, h * 0.5 - 1.5, 0))
-			Shapes.add(seg, Shapes.sphere(0.2), line if i % 2 == 0 else edge, Vector3(side * 5.6, h - 1.3, 0))
-		world.add_child(seg)
-		scenery.append(seg)
-	# gezegen, halka ve uzaktaki kayalar
-	var planet := Node3D.new()
-	planet.position = Vector3(-17, 19, -85)
-	Shapes.add(planet, Shapes.sphere(8.0, 40), _nofog(Color("e8559f")))
-	Shapes.add(planet, Shapes.torus(10.0, 13.0), _nofog(Color("ffc27a")), Vector3.ZERO, Vector3(24, 0, 18), Vector3(1, 0.15, 1))
-	add_child(planet)
-	for i in 16:
-		var side := -1.0 if i % 2 == 0 else 1.0
-		Shapes.add(self, Shapes.asteroid(randf_range(0.4, 1.8), i), Shapes.rock_material(),
-			Vector3(side * randf_range(9, 24), randf_range(-6, 12), randf_range(-70, -8)))
-
-func _nofog(color: Color) -> StandardMaterial3D:
-	var m := Shapes.mat(color, 0.0, 0.8, 0.15).duplicate() as StandardMaterial3D
-	m.disable_fog = true
-	return m
+func _wrap(s: Sprite3D, offset: Vector3) -> Node3D:
+	var n := Node3D.new()
+	s.position = offset
+	n.add_child(s)
+	n.visible = false
+	add_child(n)
+	return n
 
 func rebuild_hero(character := {}, outfit := {}) -> void:
 	if hero:
 		hero.queue_free()
 	hero = Hero.new()
 	add_child(hero)
-	hero.build(character if character else Data.current_character(), outfit if outfit else Data.current_outfit())
-	shield_bubble = Shapes.add(hero, Shapes.sphere(1.25), Shapes.mat(Color(0.3, 1.0, 0.55, 0.2), 0.2, 0.05, 0.4), Vector3(0, 1.15, 0))
-	shield_bubble.visible = false
-	_place_menu_hero()
+	var c: Dictionary = character if character else Data.find(Data.CHARACTERS, Data.state.character)
+	var o: Dictionary = outfit if outfit else Data.find(Data.OUTFITS, Data.state.outfit)
+	hero.build(c.id, o)
 
-func _place_menu_hero() -> void:
-	if mode in ["splash", "menu", "shop"]:
-		hero.position = Vector3.ZERO
-		hero.rotation.y = 0.0
-	else:
-		hero.rotation.y = PI
+func _reset_powers() -> void:
+	for k in Data.POWERS:
+		powers[k] = 0.0
+
+func showcase() -> bool:
+	return mode in ["splash", "menu", "shop", "powers", "missions"]
 
 func set_mode(value: String) -> void:
 	# Duraklatıp menüye dönen oyuncu topladığı kristalleri kaybetmesin.
@@ -163,50 +97,61 @@ func set_mode(value: String) -> void:
 		run_crystals = 0
 		Data.save()
 	mode = value
-	var showcase := mode in ["splash", "menu", "shop"]
-	platform.visible = showcase
-	world.visible = true
-	ufo.visible = true
-	if showcase:
+	platform.visible = showcase()
+	if showcase():
 		_clear_items()
+		_reset_powers()
+		for node in [board, drone, wings]:
+			node.visible = false
 		rebuild_hero()
-		camera.position = Vector3(0, 1.9, 5.0)
-		camera.look_at(Vector3(0, 1.3 if mode == "menu" else 0.55, 0))
+		shadow.visible = false
+		ufo.position = Vector3(2.2, 3.3, -5)
 		camera.fov = 46.0
+		camera.position = Vector3(0, 2.0, 7.0 if mode == "menu" else 5.4)
+		camera.look_at(Vector3(0, 1.05 if mode == "menu" else 0.6, 0))
 	ui.show_screen(mode)
 
 func _clear_items() -> void:
 	for item in items:
 		item.queue_free()
 	items.clear()
+	busy = [0.0, 0.0, 0.0]
 
 func start_run() -> void:
 	_clear_items()
+	_reset_powers()
 	lane = 1
+	prev_lane = 1
 	y = 0.0
 	vy = 0.0
+	ground = 0.0
+	cam_y = 0.0
 	slide = 0.0
-	speed = 14.0
+	speed = 15.0
 	distance = 0.0
 	bonus = 0.0
 	run_crystals = 0
-	next_row = 14.0
+	next_row = 6.0
 	chase = 2.5
 	safe = 0.0
 	revived = false
-	for k in powers:
-		powers[k] = 0.0
 	mode = "play"
 	rebuild_hero()
 	platform.visible = false
+	shadow.visible = true
 	camera.fov = 58.0
-	camera.position = Vector3(0, 4.1, 6.1)
-	camera.look_at(Vector3(0, 1.3, -5))
-	ufo.position = Vector3(0, 0.6, 1.7)
+	ufo.position = Vector3(0, 0.2, 2.2)
+	ufo.visible = true
+	_camera(0.0)
 	ui.show_screen("play")
 
 func score() -> int:
 	return int(distance + bonus)
+
+func _camera(jitter: float) -> void:
+	var x := hero.position.x * 0.5
+	camera.position = Vector3(x + randf_range(-jitter, jitter), 3.9 + cam_y + randf_range(-jitter, jitter), 5.3)
+	camera.rotation = Vector3(deg_to_rad(-15.0), 0, 0)
 
 func _process(delta: float) -> void:
 	delta = minf(delta, 0.05)
@@ -214,117 +159,230 @@ func _process(delta: float) -> void:
 	for item in items:
 		var spin := item.get_node_or_null("Spin") as Node3D
 		if spin:
-			spin.rotation += Vector3(1.3, 0.7, 0.2) * delta
-		elif item.get_meta("kind") in ["crystal", "power"]:
-			item.rotation.y += delta * 3.0
+			spin.position.y = sin(t * 4.0) * 0.12
+		elif item.get_meta("kind") == "rock":
+			(item.get_child(0) as Node3D).rotation.z = sin(t * 3.0 + item.position.x) * 0.12
+		elif item.get_meta("kind") == "crystal":
+			item.scale.x = 0.55 + 0.45 * absf(cos(t * 3.0 + item.position.z * 0.3))
 	if mode == "play":
 		_play(delta)
-	elif mode in ["splash", "menu", "shop"]:
+	elif showcase():
+		hero.position = Vector3.ZERO
 		hero.animate(t, "idle")
-		hero.rotation.y = sin(t * 0.7) * 0.45
-		ufo.position = Vector3(1.9 + sin(t * 0.6) * 0.4, 3.0 + sin(t * 1.7) * 0.2, -6)
-		_scroll(delta * 3.0)
+		ufo.position = Vector3(2.5 + sin(t * 0.6) * 0.2, 2.6 + sin(t * 1.7) * 0.15, -6)
+		ufo.visible = mode == "menu" or mode == "shop"
+		_scroll(delta * 2.5)
 	ui.refresh()
 
 func _scroll(amount: float) -> void:
 	for seg in scenery:
 		seg.position.z += amount
-		if seg.position.z > 12.0:
-			seg.position.z -= 98.0
+		if seg.position.z > 14.0:
+			seg.position.z -= SEGMENTS * 10.0
 
 func _play(delta: float) -> void:
-	speed = minf(32.0, speed + delta * 0.22)
-	var step := speed * delta
+	speed = minf(30.0, speed + delta * 0.18)
+	var v := speed
+	if powers.time > 0.0:
+		v *= 0.6
+	if powers.comet > 0.0:
+		v *= 1.7
+	var step := v * delta
+	var mult := 2.0 if powers.double > 0.0 else 1.0
 	distance += step * 0.6
-	if powers.double > 0.0:
-		bonus += step * 0.6
+	bonus += step * 0.6 * (mult - 1.0)
+	Data.progress("score", score())
 	_scroll(step)
+	for i in 3:
+		busy[i] = maxf(0.0, busy[i] - step)
 	next_row -= step
 	if next_row <= 0.0:
 		_spawn_row()
-		next_row = maxf(13.0, speed * 0.75)
+		next_row = maxf(13.0, speed * 0.78)
 
 	for k in powers:
-		powers[k] = maxf(0.0, powers[k] - delta)
+		if powers[k] > 0.0:
+			powers[k] = maxf(0.0, powers[k] - delta)
+			if powers[k] == 0.0 and (k == "wings" or k == "comet"):
+				safe = 1.8
 	safe = maxf(0.0, safe - delta)
 	chase = maxf(0.0, chase - delta)
 	slide = maxf(0.0, slide - delta)
-	vy -= 27.0 * delta
-	y += vy * delta
-	if y <= 0.0:
-		y = 0.0
-		vy = 0.0
 	hero.position.x = lerpf(hero.position.x, LANES[lane], 1.0 - exp(-14.0 * delta))
-	hero.position.y = y
-	hero.position.z = 0.0
-	hero.animate(t, "jump" if y > 0.05 else ("slide" if slide > 0.0 else "run"))
-	hero.rotation.y = PI
-	hero.visible = safe <= 0.0 or int(t * 14.0) % 2 == 0
-	shield_bubble.visible = powers.shield > 0.0
 
-	var target := Vector3(hero.position.x * 0.8, 0.55 + sin(t * 3.0) * 0.12, 2.2 if chase > 0.0 else 7.5)
+	_move_items(delta, step)
+	if mode != "play":
+		return
+
+	var flying: bool = powers.wings > 0.0
+	if flying:
+		y = lerpf(y, 4.0, 1.0 - exp(-5.0 * delta))
+		vy = 0.0
+	else:
+		var was_air := y > ground + 0.01
+		vy -= 28.0 * delta
+		y += vy * delta
+		if y <= ground:
+			if was_air and ground > 1.0:
+				_mission("roofs")
+			y = ground
+			vy = 0.0
+	hero.position.y = y
+	var pose := "run"
+	if flying:
+		pose = "fly"
+	elif y > ground + 0.05:
+		pose = "jump"
+	elif slide > 0.0:
+		pose = "slide"
+	elif powers.board > 0.0:
+		pose = "ride"
+	hero.animate(t, pose, v)
+	if powers.board > 0.0:
+		hero.position.y += 0.2
+	hero.visible = safe <= 0.0 or safe > 3.0 or int(t * 14.0) % 2 == 0
+	shadow.position = Vector3(hero.position.x, ground + 0.02, 0)
+
+	board.visible = powers.board > 0.0
+	board.position = hero.position
+	board.position.y += 0.6
+	wings.visible = flying
+	wings.position = hero.position + Vector3(0, 1.0 + sin(t * 9.0) * 0.08, 0)
+	drone.visible = powers.drone > 0.0
+	drone.position = hero.position + Vector3(1.1, 2.0 + sin(t * 5.0) * 0.12, 0)
+
+	var target := Vector3(hero.position.x * 0.85, ground - 0.2 + sin(t * 3.0) * 0.1, 1.9 if chase > 0.0 else 9.0)
 	ufo.position = ufo.position.lerp(target, 1.0 - exp(-3.0 * delta))
-	ufo.rotation.z = sin(t * 2.0) * 0.08
-	ufo.scale = Vector3.ONE * 0.8
 
 	shake = maxf(0.0, shake - delta * 2.5)
-	camera.position = Vector3(hero.position.x * 0.45 + randf_range(-shake, shake) * 0.3, 4.1 + randf_range(-shake, shake) * 0.3, 6.1)
-	_move_items(delta, step)
+	cam_y = lerpf(cam_y, y * 0.6, 1.0 - exp(-5.0 * delta))
+	_camera(shake * 0.2)
+
+func _train_height(item: Node3D, z: float) -> float:
+	var d := -z # oyuncunun tren merkezine göre yeri
+	var half: float = item.get_meta("length") * 0.5
+	if absf(d) <= half:
+		return Props.TRAIN_H
+	if item.get_meta("ramp") and d > half and d <= half + Props.RAMP:
+		return Props.TRAIN_H * (1.0 - (d - half) / Props.RAMP)
+	return 0.0
 
 func _move_items(delta: float, step: float) -> void:
 	var here := Vector3(hero.position.x, y + 1.0, 0)
+	ground = 0.0
+	var flying: bool = powers.wings > 0.0
 	for i in range(items.size() - 1, -1, -1):
 		var item := items[i]
 		var kind: String = item.get_meta("kind")
 		var old_z := item.position.z
 		item.position.z += step
-		if kind == "crystal" and powers.magnet > 0.0 and item.position.z > -14.0:
-			item.position = item.position.move_toward(here, 40.0 * delta)
+		if kind == "crystal" and powers.magnet > 0.0 and item.position.z > -16.0:
+			item.position = item.position.move_toward(here, 45.0 * delta)
 		var z := item.position.z
-		var crossed := old_z < 0.6 and z > -0.6
 		var dx := absf(item.position.x - hero.position.x)
-		var gone := z > 3.0
-		if crossed and kind == "crystal" and dx < 0.9 and absf(item.position.y - here.y) < 1.1:
-			run_crystals += 1
-			bonus += 5.0
-			Sfx.play("coin")
-			gone = true
-		elif crossed and kind == "power" and dx < 1.0 and absf(item.position.y - here.y) < 1.3:
-			powers[item.get_meta("power")] = 10.0
-			Sfx.play("power")
-			gone = true
-		elif crossed and dx < 1.25 and safe <= 0.0:
-			var hit := (kind == "rock") or (kind == "low" and y < 0.85) or (kind == "high" and (slide <= 0.0 or y > 0.3))
-			if hit:
-				_crash(kind)
-				if mode != "play":
-					return
-				gone = kind == "rock"
+		var gone := z > 5.0
+
+		if kind == "train":
+			gone = z - float(item.get_meta("length")) * 0.5 > 6.0
+			var h := _train_height(item, z)
+			if h > 0.0 and dx < 1.1 and not flying:
+				if y >= h - 0.55:
+					ground = maxf(ground, h)
+				elif safe <= 0.0 and powers.comet <= 0.0:
+					if lane != prev_lane and absf(hero.position.x - LANES[lane]) > 0.2:
+						lane = prev_lane # yandan çarptı: geri sek
+						_crash()
+					elif _crash():
+						gone = true
+					if mode != "play":
+						return
+		else:
+			var crossed := old_z < 0.6 and z > -0.6
+			if crossed and kind == "crystal" and dx < 1.0 and absf(item.position.y - here.y) < 1.2:
+				var amount := 2 if powers.double > 0.0 else 1
+				run_crystals += amount
+				bonus += 5.0 * amount
+				_mission("crystals", amount)
+				Sfx.play("coin")
+				gone = true
+			elif crossed and kind == "power" and dx < 1.1 and absf(item.position.y - here.y) < 1.5:
+				_collect(item.get_meta("power"))
+				return
+			elif crossed and dx < 1.2 and safe <= 0.0 and not flying and powers.comet <= 0.0:
+				var rel := y - item.position.y # engelin kendi zeminine göre
+				var hit := (kind == "rock" and rel < 1.3) or (kind == "low" and rel < 0.8) or (kind == "high" and rel < 1.4 and (slide <= 0.0 or rel > 0.4))
+				if hit:
+					if _crash():
+						gone = true
+					if mode != "play":
+						return
 		if gone:
 			item.queue_free()
 			items.remove_at(i)
 
-func _crash(kind: String) -> void:
+func _mission(type: String, amount := 1) -> void:
+	if Data.progress(type, amount):
+		ui.toast("GÖREV TAMAM!")
+		Sfx.play("power")
+
+func _collect(id: String) -> void:
+	for i in range(items.size() - 1, -1, -1):
+		var item := items[i]
+		if item.get_meta("kind") == "power" and absf(item.position.z) < 0.8:
+			item.queue_free()
+			items.remove_at(i)
+	Sfx.play("power")
+	_mission("powers")
+	if id == "capsule":
+		if randf() < 0.4:
+			var gift := [20, 30, 50, 100][randi() % 4] as int
+			run_crystals += gift
+			ui.toast("KAPSÜL: ◆ +%d" % gift)
+			return
+		var pool := Data.POWERS.keys()
+		id = pool[randi() % pool.size()]
+	ui.toast(Data.POWERS[id].name)
+	match id:
+		"wormhole":
+			_clear_items()
+			distance += 250.0
+			safe = 1.5
+			next_row = 25.0
+		"key":
+			Data.state.keys += 1
+			Data.save()
+		_:
+			powers[id] = Data.duration(id)
+			if id == "wings":
+				slide = 0.0
+				for j in 30:
+					_add(Props.crystal(), "crystal", (int(j / 5.0)) % 3, -12.0 - j * 2.2, 5.0)
+
+## Çarpma. Engel yok olmalıysa true döner.
+func _crash() -> bool:
 	Sfx.play("hit")
-	shake = 0.7
-	Input.vibrate_handheld(120)
-	if powers.shield > 0.0:
-		powers.shield = 0.0
-		safe = 1.2
-		return
+	shake = 0.8
+	Input.vibrate_handheld(100)
+	for guard in ["drone", "board"]:
+		if powers[guard] > 0.0:
+			powers[guard] = 0.0
+			safe = 1.5
+			ui.toast("KURTARDI!")
+			return true
 	# İlk çarpmada UFO yaklaşır; yaklaşmışken ikinci çarpma yakalatır.
-	if chase > 0.0 or kind == "rock" and speed > 26.0:
+	if chase > 0.0:
 		_game_over()
-		return
-	chase = 7.0
-	safe = 1.2
+		return false
+	chase = 6.0
+	safe = 1.3
+	return true
 
 func _game_over() -> void:
 	if mode != "play":
 		return
 	mode = "over"
 	hero.visible = true
-	ufo.position = Vector3(hero.position.x, 3.0, 0.3)
+	ufo.position = Vector3(hero.position.x, y + 2.4, 0.2)
 	Data.state.crystals += run_crystals
 	var record: bool = score() > Data.state.best
 	if record:
@@ -333,19 +391,26 @@ func _game_over() -> void:
 	ui.record = record
 	ui.show_screen("over")
 
+func can_revive() -> bool:
+	return Data.state.keys > 0 or (not revived and Data.state.crystals >= REVIVE_COST)
+
 func revive() -> void:
-	if revived or Data.state.crystals < REVIVE_COST:
+	if not can_revive():
 		return
-	Data.state.crystals -= REVIVE_COST
+	if Data.state.keys > 0:
+		Data.state.keys -= 1
+	else:
+		Data.state.crystals -= REVIVE_COST
+		revived = true
 	Data.save()
-	revived = true
 	run_crystals = 0 # bu koşunun kristalleri zaten kasaya eklendi
 	_clear_items()
+	_reset_powers()
 	chase = 0.0
 	safe = 2.0
 	y = 0.0
 	vy = 0.0
-	next_row = 25.0
+	next_row = 20.0
 	mode = "play"
 	ui.show_screen("play")
 
@@ -356,26 +421,45 @@ func _add(node: Node3D, kind: String, lane_index: int, z: float, height := 0.0) 
 	items.append(node)
 	return node
 
+func _spawn_train(lane_index: int) -> void:
+	var length := float(randi_range(4, 6) * 2)
+	# orta şeritte hep rampa olur ki yol kapanmasın
+	var ramp := lane_index == 1 or randf() < 0.6
+	var z := SPAWN_Z - length * 0.5 - Props.RAMP
+	var train := Props.train(length, ramp, randi() % 3)
+	train.set_meta("length", length)
+	train.set_meta("ramp", ramp)
+	_add(train, "train", lane_index, z)
+	busy[lane_index] = length + Props.RAMP + 10.0
+	for j in int(length / 2.0):
+		_add(Props.crystal(), "crystal", lane_index, z + length * 0.5 - 1.0 - j * 2.0, Props.TRAIN_H + 0.8)
+
 func _spawn_row() -> void:
-	var order := [0, 1, 2]
-	order.shuffle()
-	var free: int = order[0] # her sırada en az bir şerit engelsiz
-	var count := 1 if distance < 120.0 else randi_range(1, 2)
+	var open: Array = [0, 1, 2].filter(func(l: int) -> bool: return busy[l] <= 0.0)
+	open.shuffle()
+	if open.size() >= 2 and distance > 40.0 and randf() < 0.45:
+		_spawn_train(open.pop_back())
+	if open.is_empty():
+		return
+	var free: int = open.pop_back() # bu şeritte engel yok
+	var count := mini(open.size(), 1 if distance < 150.0 else randi_range(1, 2))
 	for i in count:
-		var lane_index: int = order[i + 1]
+		var l: int = open[i]
 		var roll := randf()
-		if roll < 0.5:
-			_add(Props.rock(randi()), "rock", lane_index, SPAWN_Z)
-		elif roll < 0.75:
-			_add(Props.low_fence(), "low", lane_index, SPAWN_Z)
+		if roll < 0.4:
+			_add(Props.rock(), "rock", l, SPAWN_Z)
+		elif roll < 0.72:
+			_add(Props.low_fence(), "low", l, SPAWN_Z)
 			for j in 3:
-				_add(Props.crystal(), "crystal", lane_index, SPAWN_Z + (j - 1) * 2.2, 2.1 if j == 1 else 1.6)
+				_add(Props.crystal(), "crystal", l, SPAWN_Z + (j - 1) * 2.2, 2.3 if j == 1 else 1.8)
 		else:
-			_add(Props.high_beam(), "high", lane_index, SPAWN_Z)
-	if randf() < 0.07:
-		var kinds := ["magnet", "shield", "double"]
-		var kind: String = kinds[randi() % 3]
-		_add(Props.power(kind), "power", free, SPAWN_Z, 1.1).set_meta("power", kind)
+			_add(Props.high_beam(), "high", l, SPAWN_Z)
+	if randf() < 0.14:
+		var pool := ["board", "comet", "gravity", "magnet", "drone", "wings", "time", "double", "magnet", "double", "capsule", "capsule", "wormhole"]
+		if randf() < 0.12:
+			pool = ["key"]
+		var id: String = pool[randi() % pool.size()]
+		_add(Props.power(id), "power", free, SPAWN_Z, 1.2).set_meta("power", id)
 	else:
 		for j in 5:
 			_add(Props.crystal(), "crystal", free, SPAWN_Z + j * 1.6, 0.9)
@@ -384,20 +468,23 @@ func act(action: String) -> void:
 	if mode != "play":
 		return
 	match action:
-		"left":
-			lane = maxi(0, lane - 1)
-		"right":
-			lane = mini(2, lane + 1)
+		"left", "right":
+			var next := clampi(lane + (-1 if action == "left" else 1), 0, 2)
+			if next != lane:
+				prev_lane = lane
+				lane = next
 		"up":
-			if y <= 0.01:
-				vy = 10.2
+			if y <= ground + 0.05 and powers.wings <= 0.0:
+				vy = 15.0 if powers.gravity > 0.0 else 10.8
 				slide = 0.0
 				Sfx.play("jump")
+				_mission("jumps")
 		"down":
 			slide = 0.75
-			if y > 0.0:
-				vy = -16.0
+			if y > ground + 0.05:
+				vy = -18.0
 			Sfx.play("slide")
+			_mission("slides")
 
 func pause() -> void:
 	if mode == "play":
@@ -416,7 +503,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			set_mode("menu")
 	elif event is InputEventScreenDrag and not swiped:
 		var d: Vector2 = event.position - touch_start
-		if d.length() > 45.0:
+		if d.length() > 40.0:
 			swiped = true
 			if absf(d.x) > absf(d.y):
 				act("right" if d.x > 0.0 else "left")
@@ -432,11 +519,12 @@ func _notification(what: int) -> void:
 		return
 	if what == NOTIFICATION_APPLICATION_PAUSED:
 		pause()
+		Data.save()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		match mode:
 			"play":
 				pause()
-			"pause", "over", "shop":
+			"pause", "over", "shop", "powers", "missions":
 				set_mode("menu")
 			_:
 				get_tree().quit()
