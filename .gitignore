@@ -1,5 +1,5 @@
-.godot/
-build/
+bin/
+obj/
+out/
 *.keystore
-*.jks
-*.tmp
+__pycache__/

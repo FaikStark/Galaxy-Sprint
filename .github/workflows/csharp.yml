@@ -1,0 +1,28 @@
+name: CSharp APK
+on:
+  push:
+    branches: [csharp]
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: 21
+      - run: dotnet workload install android
+      # aynı imza anahtarı: yeni APK eskisinin üstüne kurulur
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/Xamarin/Mono for Android
+          key: dotnet-debug-keystore-v1
+      - run: dotnet publish GalaxySprint.csproj -c Release -o out -p:AndroidSdkDirectory=$ANDROID_HOME -p:JavaSdkDirectory=$JAVA_HOME -p:AcceptAndroidSDKLicenses=True
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GalaxySprint-CSharp-APK
+          path: out/*-Signed.apk
